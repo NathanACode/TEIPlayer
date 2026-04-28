@@ -1,0 +1,15 @@
+# Runtime
+PyQt6>=6.6.0
+python-vlc>=3.0
+opencv-python>=4.8
+mss>=9.0
+numpy>=1.24,<2
+
+# ONNX inference. DirectML provider on Windows (AMD/Intel/NVIDIA via DX12);
+# vanilla onnxruntime everywhere else (CoreML on macOS, CPU fallback elsewhere).
+onnxruntime-directml>=1.16; sys_platform == "win32"
+onnxruntime>=1.16; sys_platform != "win32"
+
+# Build-time only (icon generation, packaging)
+Pillow>=10.0
+pyinstaller>=6.0

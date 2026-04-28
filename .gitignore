@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# PyInstaller
+build/
+dist/
+*.spec.bak
+
+# Build logs
+build.log
+
+# Personal notes
+NOTES.txt
+
+# Local rollback backups
+*.bak
+
+# User settings (now lives in %APPDATA%/~/Library/Application Support; an
+# orphan tei_settings.json next to source files is leftover from earlier dev)
+tei_settings.json
+
+# Per-platform native binaries — each contributor downloads these locally
+ffmpeg
+ffmpeg.exe
+
+# Runtime log
+tei.log
+
+# IDE
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
