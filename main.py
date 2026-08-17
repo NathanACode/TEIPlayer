@@ -11,6 +11,7 @@ First-iteration playback shell:
 from __future__ import annotations
 
 import logging
+import re
 import sys
 from pathlib import Path
 
@@ -86,6 +87,12 @@ REVERSE_TICK_MS = 100
 HOLD_THRESHOLD_MS = 100   # ms before a held arrow key enters 0.25× slow-mo
 VOLUME_STEP = 5            # % per wheel notch
 VOLUME_HINT_MS = 900       # how long Vol % is shown in the time label
+EXPORT_STATUS_MS = 2500    # how long an export result is shown there
+FFMPEG_TAIL_LINES = 20     # non-progress ffmpeg output kept for failure logs
+
+# ffmpeg -progress emits bare "key=value" lines (frame=, out_time_us=, speed=,
+# progress=, …). Anything not matching this shape is a diagnostic worth keeping.
+_PROGRESS_LINE_RE = re.compile(r"^[a-z0-9_]+=")
 
 
 def _fmt_clip_time(ms: int) -> str:
@@ -521,9 +528,10 @@ class MainWindow(QMainWindow):
         self._forward_timer.setInterval(REVERSE_TICK_MS)
         self._forward_timer.timeout.connect(self._forward_step)
 
-        # Volume hint — deadline (ms-since-epoch) until which the time label
-        # shows "Vol N%" instead of the elapsed/total readout.
-        self._volume_hint_until = 0
+        # Status hold — deadline (ms-since-epoch) until which the time label
+        # shows a transient message ("Vol N%", "Export OK", …) instead of the
+        # elapsed/total readout. See _flash_status().
+        self._status_hold_until = 0
 
         # Held-arrow slow-motion state
         self._held_direction = 0  # -1 reverse, 0 idle, 1 forward
@@ -541,6 +549,10 @@ class MainWindow(QMainWindow):
         self._trim_out_ms: int | None = None
         self._ffmpeg_proc: QProcess | None = None
         self._export_total_us: int = 0
+        # Channels are merged, so ffmpeg's diagnostics arrive interleaved with
+        # -progress output on stdout. Keep the last few non-progress lines
+        # around — on failure they are the only explanation we get.
+        self._ffmpeg_tail: list[str] = []
 
         # Playlist state
         self._playlist: list[str] = []
@@ -671,11 +683,17 @@ class MainWindow(QMainWindow):
             current = 100
         new = max(0, min(100, current + notches * VOLUME_STEP))
         self.player.audio_set_volume(new)
+        self._flash_status(f"Vol {new}%")
+
+    def _flash_status(self, text: str, hold_ms: int = VOLUME_HINT_MS) -> None:
+        """Show a transient message in the time label and hold it there.
+
+        _tick() rewrites that label on every timer fire, so a bare setText()
+        survives only until the next tick — the hold deadline is what makes
+        the message readable."""
         from PyQt6.QtCore import QDateTime
-        self._volume_hint_until = (
-            QDateTime.currentMSecsSinceEpoch() + VOLUME_HINT_MS
-        )
-        self.transport.time_label.setText(f"Vol {new}%")
+        self._status_hold_until = QDateTime.currentMSecsSinceEpoch() + hold_ms
+        self.transport.time_label.setText(text)
 
     def _save_snapshot(self) -> None:
         if not self._media_loaded:
@@ -912,19 +930,19 @@ class MainWindow(QMainWindow):
 
     def _export_clip(self) -> None:
         if self._ffmpeg_proc is not None and self._ffmpeg_proc.state() != QProcess.ProcessState.NotRunning:
-            self.transport.time_label.setText("Export in progress…")
+            self._flash_status("Export in progress…")
             return
         if not self._current_path:
             return
         if self._trim_in_ms is None or self._trim_out_ms is None:
-            self.transport.time_label.setText("Set in (I) and out (O) first")
+            self._flash_status("Set in (I) and out (O) first", EXPORT_STATUS_MS)
             return
         if self._trim_out_ms <= self._trim_in_ms:
-            self.transport.time_label.setText("Out must be after in")
+            self._flash_status("Out must be after in", EXPORT_STATUS_MS)
             return
         ffmpeg_exe = ASSET_DIR / "ffmpeg.exe"
         if not ffmpeg_exe.exists():
-            self.transport.time_label.setText("ffmpeg.exe missing")
+            self._flash_status("ffmpeg.exe missing", EXPORT_STATUS_MS)
             logging.getLogger("export").error("ffmpeg.exe not at %s", ffmpeg_exe)
             return
         suggested = str(Path(self._settings.video_open_dir) / self._suggested_clip_filename())
@@ -938,14 +956,19 @@ class MainWindow(QMainWindow):
         in_s = self._trim_in_ms / 1000.0
         dur_s = (self._trim_out_ms - self._trim_in_ms) / 1000.0
         self._export_total_us = int(dur_s * 1_000_000)
-        # -i first for accurate seek with re-encode; libx264 + aac into mp4.
+        self._ffmpeg_tail = []
+        # -ss BEFORE -i: input-side seek, so ffmpeg jumps to the in-point
+        # instead of decoding and discarding everything ahead of it. Since we
+        # re-encode, this is still frame-accurate — ffmpeg decodes from the
+        # preceding keyframe and trims. Placing -ss after -i costs minutes on a
+        # long source for no accuracy gain. libx264 + aac into mp4.
         # -progress pipe:1 makes ffmpeg stream out_time_us etc. to stdout so we
         # can drive the export button's progress fill in real time.
         args = [
             "-y", "-hide_banner", "-loglevel", "error",
             "-progress", "pipe:1", "-nostats",
-            "-i", self._current_path,
             "-ss", f"{in_s:.3f}",
+            "-i", self._current_path,
             "-t", f"{dur_s:.3f}",
             "-c:v", "libx264", "-preset", "fast", "-crf", "18",
             "-c:a", "aac", "-b:a", "192k",
@@ -979,7 +1002,7 @@ class MainWindow(QMainWindow):
         if self._ffmpeg_proc is None:
             return
         raw = bytes(self._ffmpeg_proc.readAllStandardOutput()).decode(errors="ignore")
-        if not raw or self._export_total_us <= 0:
+        if not raw:
             return
         log = logging.getLogger("export")
         out_us: int | None = None
@@ -988,6 +1011,13 @@ class MainWindow(QMainWindow):
             if not line:
                 continue
             log.debug("ffmpeg: %s", line)
+            if not _PROGRESS_LINE_RE.match(line):
+                # Not a -progress key=value pair, so it's a diagnostic.
+                self._ffmpeg_tail.append(line)
+                del self._ffmpeg_tail[:-FFMPEG_TAIL_LINES]
+                continue
+            if self._export_total_us <= 0:
+                continue
             if line.startswith("out_time_us=") or line.startswith("out_time_ms="):
                 try:
                     out_us = int(line.split("=", 1)[1])
@@ -1017,16 +1047,16 @@ class MainWindow(QMainWindow):
         self.transport.btn_export.set_progress(0.0)
         ok = (code == 0 and status == QProcess.ExitStatus.NormalExit)
         if ok:
-            self.transport.time_label.setText("Export OK")
+            self._flash_status("Export OK", EXPORT_STATUS_MS)
             logging.getLogger("export").info("export complete: %s", out_path)
         else:
-            stderr = bytes(self._ffmpeg_proc.readAllStandardError()).decode(errors="ignore") if self._ffmpeg_proc else ""
-            self.transport.time_label.setText("Export failed")
+            # Diagnostics came in on the merged stdout channel, collected by
+            # _on_ffmpeg_progress — reading stderr here would always be empty.
+            detail = "\n".join(self._ffmpeg_tail).strip() or "(no ffmpeg output)"
+            self._flash_status("Export failed", EXPORT_STATUS_MS)
             logging.getLogger("export").error(
-                "export failed (code=%s): %s", code, stderr.strip()
+                "export failed (code=%s):\n%s", code, detail
             )
-        # Clear status after a bit so the time label resumes normal duty.
-        QTimer.singleShot(2500, lambda: None)
         self._ffmpeg_proc = None
 
     def _open_settings(self) -> None:
@@ -1485,12 +1515,10 @@ class MainWindow(QMainWindow):
     def _toggle_mute(self) -> None:
         muted = self.player.audio_get_mute()
         self.player.audio_set_mute(not muted)
-        from PyQt6.QtCore import QDateTime
-        self._volume_hint_until = QDateTime.currentMSecsSinceEpoch() + VOLUME_HINT_MS
         if not muted:
-            self.transport.time_label.setText("Muted")
+            self._flash_status("Muted")
         else:
-            self.transport.time_label.setText(f"Vol {self.player.audio_get_volume()}%")
+            self._flash_status(f"Vol {self.player.audio_get_volume()}%")
 
     def _frame_step(self, direction: int) -> None:
         if not self._media_loaded:
@@ -1653,9 +1681,9 @@ class MainWindow(QMainWindow):
             pos = self.player.get_position()
             if pos >= 0:
                 self.transport.set_position(pos)
-        # Volume hint takes the time label briefly after a wheel scroll.
+        # A transient status message owns the time label until its hold expires.
         from PyQt6.QtCore import QDateTime
-        if QDateTime.currentMSecsSinceEpoch() >= self._volume_hint_until:
+        if QDateTime.currentMSecsSinceEpoch() >= self._status_hold_until:
             self.transport.set_times(
                 max(0, self.player.get_time()), max(0, self.player.get_length())
             )
