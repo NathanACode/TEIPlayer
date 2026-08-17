@@ -48,6 +48,8 @@ from PyQt6.QtWidgets import (
     QSlider,
     QStackedLayout,
     QStackedWidget,
+    QStyle,
+    QStyleOptionSlider,
     QVBoxLayout,
     QWidget,
 )
@@ -257,11 +259,86 @@ class TrimSlider(QSlider):
         super().__init__(Qt.Orientation.Horizontal, parent)
         self._in_pos: float | None = None
         self._out_pos: float | None = None
+        self._groove_drag = False
 
     def set_trim(self, in_pos: float | None, out_pos: float | None) -> None:
         self._in_pos = in_pos
         self._out_pos = out_pos
         self.update()
+
+    # ── Click-to-seek ────────────────────────────────────────────────────
+    # QSlider's default groove click pages by pageStep, which on a timeline
+    # reads as "nothing happened". Jump straight to the clicked position
+    # instead, the way every other video player behaves.
+
+    def _style_rects(self):
+        opt = QStyleOptionSlider()
+        self.initStyleOption(opt)
+        style = self.style()
+        groove = style.subControlRect(
+            QStyle.ComplexControl.CC_Slider, opt,
+            QStyle.SubControl.SC_SliderGroove, self,
+        )
+        handle = style.subControlRect(
+            QStyle.ComplexControl.CC_Slider, opt,
+            QStyle.SubControl.SC_SliderHandle, self,
+        )
+        return opt, groove, handle
+
+    def _value_at(self, x: int) -> int:
+        opt, groove, handle = self._style_rects()
+        span = groove.width() - handle.width()
+        if span <= 0:
+            return self.minimum()
+        # Offset by half a handle so the click lands under the cursor rather
+        # than under the handle's left edge.
+        pos = x - groove.x() - handle.width() // 2
+        return QStyle.sliderValueFromPosition(
+            self.minimum(), self.maximum(), pos, span, opt.upsideDown
+        )
+
+    def _x_at(self, frac: float) -> int:
+        """Inverse of _value_at: x of the handle centre at normalised frac.
+        Used by paintEvent so trim notches line up with the playhead instead
+        of the groove edges — they differ by half a handle at the extremes."""
+        _opt, groove, handle = self._style_rects()
+        span = groove.width() - handle.width()
+        if span <= 0:
+            return groove.x()
+        frac = max(0.0, min(1.0, frac))
+        return int(groove.x() + handle.width() / 2 + frac * span)
+
+    def mousePressEvent(self, ev) -> None:
+        if ev.button() != Qt.MouseButton.LeftButton or not self.isEnabled():
+            super().mousePressEvent(ev)
+            return
+        _opt, _groove, handle = self._style_rects()
+        if handle.contains(ev.position().toPoint()):
+            # On the handle already — let Qt run its normal drag.
+            super().mousePressEvent(ev)
+            return
+        # setSliderDown emits sliderPressed, so the transport's existing
+        # pressed/dragged/released seek flow runs unchanged.
+        self._groove_drag = True
+        self.setSliderDown(True)
+        self.setValue(self._value_at(int(ev.position().x())))
+        ev.accept()
+
+    def mouseMoveEvent(self, ev) -> None:
+        if self._groove_drag:
+            # Qt's own drag tracking never armed, so scrub it ourselves.
+            self.setValue(self._value_at(int(ev.position().x())))
+            ev.accept()
+            return
+        super().mouseMoveEvent(ev)
+
+    def mouseReleaseEvent(self, ev) -> None:
+        if self._groove_drag:
+            self._groove_drag = False
+            self.setSliderDown(False)  # emits sliderReleased -> commits seek
+            ev.accept()
+            return
+        super().mouseReleaseEvent(ev)
 
     def paintEvent(self, ev) -> None:
         super().paintEvent(ev)
@@ -273,8 +350,8 @@ class TrimSlider(QSlider):
         cy = rect.center().y()
         band_h = 8
         if self._in_pos is not None and self._out_pos is not None:
-            x1 = int(rect.width() * max(0.0, min(1.0, self._in_pos)))
-            x2 = int(rect.width() * max(0.0, min(1.0, self._out_pos)))
+            x1 = self._x_at(self._in_pos)
+            x2 = self._x_at(self._out_pos)
             if x2 > x1:
                 p.fillRect(
                     x1, cy - band_h // 2, x2 - x1, band_h,
@@ -285,7 +362,7 @@ class TrimSlider(QSlider):
         for pos in (self._in_pos, self._out_pos):
             if pos is None:
                 continue
-            x = int(rect.width() * max(0.0, min(1.0, pos)))
+            x = self._x_at(pos)
             p.drawLine(x, rect.top() + 2, x, rect.bottom() - 2)
         p.end()
 
