@@ -1,0 +1,266 @@
+===============================================================================
+TEIPlayer - USER MANUAL
+===============================================================================
+
+A video player for football replay analysis. Play a clip, draw on top of it,
+track players, snip sections out. Built to be captured by OBS.
+
+Formats: .mp4  .m4v  .mov  .mkv
+
+
+-------------------------------------------------------------------------------
+1. GETTING A VIDEO IN
+-------------------------------------------------------------------------------
+
+  Open button, or Ctrl+O
+  Drag and drop a file onto the window
+  Drop several files at once to build a playlist
+  Drop or open an .m3u to load a saved playlist
+
+Dropping a folder does nothing - select the files inside it instead.
+
+The opening dialog starts in whatever folder you set under Settings ->
+Files & Paths -> Video folder.
+
+
+-------------------------------------------------------------------------------
+2. TRANSPORT AND PLAYBACK
+-------------------------------------------------------------------------------
+
+KEY           ACTION
+-----------   ---------------------------------------------------------------
+K, Space      Play / pause
+J             Back 1 second           L         Forward 1 second
+H             Back 10 seconds         ;         Forward 10 seconds
+G             Back 30 seconds         '         Forward 30 seconds
+Left          Previous frame          Right     Next frame
+[  or  Q      Speed -0.25x            ]  or  W  Speed +0.25x
+1             Speed back to 1.00x
+M             Mute toggle
+F11           Toggle window frame (borderless for OBS)
+Ctrl+Q        Quit
+
+The «30 «10 «1 / 1» 10» 30» buttons mirror the skip keys.
+
+SCRUB BAR
+  Click anywhere on the timeline to jump to that point. Click and drag to
+  scrub continuously. The playhead lands exactly where you clicked.
+
+SPEED
+  Range 0.25x to 4.00x, in 0.25 steps, via the slider or [ and ].
+  The slider runs negative as well as positive - drag it left of zero for
+  REVERSE playback. Anything under 0.25x in either direction counts as
+  paused. The 1x button resets it.
+
+HOLD-TO-SLOW
+  Hold Left or Right rather than tapping it and playback runs at 0.25x in
+  that direction for as long as you hold. Tap for a single frame, hold for
+  slow-mo. The threshold is 100ms.
+
+VOLUME
+  Mouse wheel anywhere over the window, 5% per notch. The time readout
+  briefly shows "Vol N%" so you can see where you are.
+
+END OF FILE
+  Playback stops at the end. Skipping backward from there resumes and seeks,
+  so you do not need to reload. The loop button (the circular arrow) repeats
+  the current file instead.
+
+
+-------------------------------------------------------------------------------
+3. ANNOTATION
+-------------------------------------------------------------------------------
+
+The tool panel is the strip down the side. Everything you draw sits on a
+transparent layer over the video and stays put while the video plays.
+
+KEY   TOOL          NOTES
+---   -----------   -----------------------------------------------------
+A     Cursor        Clicks pass through to the video and controls.
+                    Shift+A toggles the cursor highlight ring.
+S     Select        Click a shape to select it. Shift+click does the same
+                    from any tool.
+D     Pen           Freehand.
+F     Arrow         Smoothed into a clean arrow when you release.
+Z     Shapes        Auto-recognised on release - draw a rough circle,
+                    line, or polygon and it snaps to the real thing.
+X     Sample        Eyedropper. Click the video to pick up that colour as
+                    your stroke colour. Reads the frame directly.
+C     Track         Click a player to put a tracking ring at their feet.
+V     Link          Click two tracked players to draw a line between them.
+
+Esc      Back to cursor mode
+Ctrl+Z   Undo last stroke
+Del      Clear all annotations
+
+STROKE SETTINGS
+  Colour    8 swatches plus a custom picker. Default yellow.
+  Width     1 to 30, default 10.
+  Opacity   10% to 100%, default 85%.
+
+FILL (for closed shapes)
+  None, 45-degree hatching, or solid, with its own independent fill colour.
+  Select a shape first to change the fill on an existing one.
+
+CURSOR MODE IS THE IMPORTANT ONE
+  While a drawing tool is active the canvas swallows mouse clicks - the
+  transport bar and playlist will feel dead. Press Esc or A to hand the
+  mouse back to the player. This is the single most common "it stopped
+  responding" moment, and it is not a bug.
+
+
+-------------------------------------------------------------------------------
+4. PLAYER TRACKING
+-------------------------------------------------------------------------------
+
+Press C, then click a player. Detection is running on the live frame, so
+the click snaps to the nearest detected player within about 120 pixels and
+drops a ring at their feet that follows them as the video plays.
+
+  Click a tracked player again      Remove that ring and any lines to it
+  V, then click two tracked rings   Draw a link line between them
+  Ctrl+Z                            Undoes tracking rings too
+
+Rings take the current stroke colour, so set the colour before you click if
+you want two teams in different colours. Tracking matches on appearance as
+well as position, so it copes with players crossing, but it is not perfect -
+expect to re-click occasionally in a crowded box.
+
+Detection only runs while the track tool is selected or at least one player
+is being tracked, so there is no cost when you are not using it.
+
+
+-------------------------------------------------------------------------------
+5. SNIPPING A CLIP
+-------------------------------------------------------------------------------
+
+  I          Set in-point at the playhead
+  O          Set out-point at the playhead
+  Shift+E    Export (also the scissors button)
+  Shift+T    Clear both markers
+
+The region between in and out is shaded purple on the timeline with a notch
+at each end. During export a thin purple progress bar fills underneath the
+scissors button. Status appears in the time readout: "Exporting...", then
+"Export OK" or "Export failed".
+
+  - Setting an out-point at or before the in-point drops the in-point, and
+    vice versa. Just set the other one again.
+  - Markers clear when you switch files.
+  - The filename is suggested for you as
+    sourcename_MM-SS_to_MM-SS.mp4
+  - Output is H.264 CRF 18 with AAC audio - near-lossless, web-ready.
+
+WHAT THE EXPORT DOES NOT INCLUDE
+  Your annotations, tracking rings, and playback speed are NOT in the
+  exported file. Export re-encodes from the original video on disk. For
+  annotated output, capture the window in OBS. Screenshots (Snap button,
+  or #) DO include annotations.
+
+
+-------------------------------------------------------------------------------
+6. PLAYLIST
+-------------------------------------------------------------------------------
+
+Appears automatically once you have two or more files loaded.
+
+  Double-click             Play that file
+  Drag                     Reorder
+  Auto-advance  (skip)     Roll on to the next file at the end. ON by
+                           default. Turn it off to stop at each clip.
+  Save  (disk)             Write the list out as .m3u
+  Clear  (cross)           Empty the list
+
+The loop button lives on the transport bar, not here, and repeats the
+current file.
+
+Annotations are remembered per file, so switching away and back brings your
+drawings with you.
+
+
+-------------------------------------------------------------------------------
+7. SCREENSHOTS
+-------------------------------------------------------------------------------
+
+  #  or the Snap button
+
+Saves a PNG of the current frame including everything drawn on it. Goes to
+the screenshot folder set in Settings.
+
+
+-------------------------------------------------------------------------------
+8. USING IT WITH OBS
+-------------------------------------------------------------------------------
+
+Designed for Window Capture or Display Capture. Both work.
+
+  - F11 drops the window frame for a clean borderless capture.
+  - Never use exclusive fullscreen.
+  - The floating arrow toggles collapse the tool panel and playlist out of
+    shot without unloading them.
+  - Toggle panels before you start recording; the layout shifts when they
+    open and close.
+
+
+-------------------------------------------------------------------------------
+9. SETTINGS
+-------------------------------------------------------------------------------
+
+The gear button. Two tabs:
+
+  Files & Paths   Default screenshot folder and video folder.
+  Hotkeys         Every key in section 2 and 3 is rebindable. Click a row
+                  and press the key you want. Esc, Ctrl+Z, Del, Ctrl+Q,
+                  Space, Ctrl+O, F11, Q and W are fixed and shown greyed.
+
+Settings live in:
+  %APPDATA%\TEIPlayer\tei_settings.json
+
+They survive rebuilds and updates. The tei_settings.json sitting in the
+program folder is an unused leftover - ignore it.
+
+
+-------------------------------------------------------------------------------
+10. WHEN SOMETHING GOES WRONG
+-------------------------------------------------------------------------------
+
+The window ignores my clicks
+  You are in a drawing tool. Press Esc.
+
+The scissors button does nothing
+  No in/out points set. The time readout says so. Press I then O.
+
+Export failed
+  Check the log (below) - the ffmpeg error is written there. Usual causes
+  are no disk space or writing to a folder you lack permission for.
+
+Nothing plays / black window
+  Almost always a libVLC problem rather than a video problem. Check the log
+  for an error near startup.
+
+Log file:
+  %APPDATA%\TEIPlayer\tei.log
+
+It is rewritten on each launch, so reproduce the problem, then close the
+program and read it. Uncaught errors are written there in full.
+
+
+-------------------------------------------------------------------------------
+11. QUICK REFERENCE
+-------------------------------------------------------------------------------
+
+TRANSPORT                       ANNOTATION
+  K / Space   play/pause          A   cursor      Z   shapes
+  J / L       1 second            S   select      X   sample
+  H / ;       10 seconds          D   pen         C   track
+  G / '       30 seconds          F   arrow       V   link
+  Left/Right  frame (hold=slow)   Esc cursor mode
+  [ / ]       speed -/+           Ctrl+Z  undo
+  1           speed 1x            Del     clear all
+  M           mute
+  F11         window frame      SNIP
+  Ctrl+O      open                I   in-point    Shift+E  export
+  Ctrl+Q      quit                O   out-point   Shift+T  clear
+  wheel       volume            #     screenshot
+
+===============================================================================
