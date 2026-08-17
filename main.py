@@ -1078,6 +1078,7 @@ class MainWindow(QMainWindow):
         if not has_files:
             self.playlist_panel.hide()
         self._position_floating_toggles()
+        self._refresh_canvas_geometry()
 
     def _position_floating_toggles(self) -> None:
         if not self.isVisible():
@@ -1111,6 +1112,7 @@ class MainWindow(QMainWindow):
             "Collapse annotations" if visible else "Expand annotations"
         )
         self._position_floating_toggles()
+        self._refresh_canvas_geometry()
 
     def _toggle_playlist_panel(self) -> None:
         if len(self._playlist) < 2:
@@ -1122,6 +1124,16 @@ class MainWindow(QMainWindow):
             "Collapse playlist" if visible else "Expand playlist"
         )
         self._position_floating_toggles()
+        self._refresh_canvas_geometry()
+
+    def _refresh_canvas_geometry(self) -> None:
+        """Re-position the AnnotationCanvas after a layout change so it stays
+        flush over the video frame and doesn't drift onto the side panels —
+        which silently absorbed mouse clicks meant for the playlist."""
+        if self.pages.currentWidget() is self.stage:
+            # Defer to after the layout pass so video_frame.width()/height()
+            # reflect the new column widths.
+            QTimer.singleShot(0, self.canvas.follow_target)
 
     def _save_current_annotations(self) -> None:
         if self._current_path is not None:
@@ -1271,6 +1283,7 @@ class MainWindow(QMainWindow):
         self.btn_playlist_toggle.setText("▲")
         self.btn_playlist_toggle.setToolTip("Collapse playlist")
         self._position_floating_toggles()
+        self._refresh_canvas_geometry()
 
     @staticmethod
     def _read_m3u(path: str) -> list[str]:
