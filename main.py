@@ -1383,6 +1383,17 @@ class MainWindow(QMainWindow):
             self._force_expand_playlist()
         return True
 
+    def open_from_cli(self, paths: list[str]) -> None:
+        """Load files named on the command line — file association, Explorer's
+        "Open with", or dropping onto the .exe. Routed through the same handler
+        as an in-window drop so playlist/m3u behaviour is identical.
+
+        Deferred to the first event-loop pass: attach_player() has bound the
+        HWND by now, but the window is not mapped until the loop runs and
+        libvlc wants a realised surface before play()."""
+        resolved = [str(Path(p)) for p in paths]
+        QTimer.singleShot(0, lambda: self._handle_dropped_paths(resolved))
+
     def _force_expand_playlist(self) -> None:
         if self.playlist_panel.isVisible():
             return
@@ -1865,6 +1876,16 @@ def main() -> None:
     # arrow key arrives.
     win._arrow_filter = _ArrowEventFilter(win)
     app.installEventFilter(win._arrow_filter)
+
+    # Anything passed on the command line. Qt's own switches start with "-";
+    # everything else is only accepted if it actually exists on disk, so a
+    # stale association or typo cannot inject a phantom playlist entry.
+    cli_paths = [
+        a for a in sys.argv[1:]
+        if not a.startswith("-") and Path(a).is_file()
+    ]
+    if cli_paths:
+        win.open_from_cli(cli_paths)
 
     sys.exit(app.exec())
 
