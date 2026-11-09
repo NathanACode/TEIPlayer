@@ -3,19 +3,26 @@ TEIPlayer - USER MANUAL
 ===============================================================================
 
 A video player for football replay analysis. Play a clip, draw on top of it,
-track players, snip sections out. Built to be captured by OBS.
+track players, snip sections out. Also displays stills. Built to be captured
+by OBS.
 
-Formats: .mp4  .m4v  .mov  .mkv
+Video  : .mp4  .m4v  .mov  .mkv
+Images : .png  .jpg  .jpeg  .jfif  .webp  .bmp  .gif  .tif  .tiff
 
 
 -------------------------------------------------------------------------------
-1. GETTING A VIDEO IN
+1. GETTING A FILE IN
 -------------------------------------------------------------------------------
 
   Open button, or Ctrl+O
   Drag and drop a file onto the window
   Drop several files at once to build a playlist
   Drop or open an .m3u to load a saved playlist
+  Open an mp4 or image straight from Explorer - double-click it if TEIPlayer
+    is the default for that type, or right-click -> Open with -> TEIPlayer
+  Drag files onto TEIPlayer.exe itself
+
+Videos and images mix freely - anywhere a video works, an image works.
 
 Dropping a folder does nothing - select the files inside it instead.
 
@@ -24,7 +31,47 @@ Files & Paths -> Video folder.
 
 
 -------------------------------------------------------------------------------
-2. TRANSPORT AND PLAYBACK
+2. STILL IMAGES
+-------------------------------------------------------------------------------
+
+Images open exactly like videos - Open, drag and drop, from Explorer, or as
+playlist entries. The image is scaled to fit the window, aspect preserved,
+with black bars where it does not fill the frame.
+
+WHAT WORKS ON A STILL
+  Drawing          All tools, same as video. Draw on a formation graphic or
+                   a stats card just as you would on a frame of footage.
+  Eyedropper (X)   Samples straight from the image.
+  Snap             Saves the image out as PNG (see section 8).
+  Annotations      Remembered per file, so flicking between playlist
+                   entries brings your drawings back with you.
+
+WHAT DOES NOTHING ON A STILL
+  Play, pause, skip, frame step, speed, trim, export. There is no timeline
+  to move along, so these are inert rather than hidden - the timeline greys
+  out and the time readout shows the format and pixel size instead, for
+  example "PNG - 1920x1080".
+
+  Pressing export on a still reports "Can't export a still". The clip
+  exporter works on video only.
+
+IN A PLAYLIST
+  Mix freely with video. One caveat worth knowing: a still has no end, so
+  auto-advance will not move past it on its own. Click the next entry, or
+  double-click any item, to move on. Videos still auto-advance normally.
+
+FORMATS
+  png, jpg/jpeg/jfif, webp, bmp, gif, tif/tiff. Animated GIFs show their
+  first frame only. JPEG orientation tags are honoured, so phone photos
+  come in the right way up.
+
+  The list is worked out at startup from what the bundled Qt image plugins
+  can actually decode, and written to the log. If a format you expect is
+  missing, that log line is the place to look.
+
+
+-------------------------------------------------------------------------------
+3. TRANSPORT AND PLAYBACK
 -------------------------------------------------------------------------------
 
 KEY           ACTION
@@ -68,7 +115,7 @@ END OF FILE
 
 
 -------------------------------------------------------------------------------
-3. ANNOTATION
+4. ANNOTATION
 -------------------------------------------------------------------------------
 
 The tool panel is the strip down the side. Everything you draw sits on a
@@ -110,7 +157,7 @@ CURSOR MODE IS THE IMPORTANT ONE
 
 
 -------------------------------------------------------------------------------
-4. PLAYER TRACKING
+5. PLAYER TRACKING
 -------------------------------------------------------------------------------
 
 Press C, then click a player. Detection is running on the live frame, so
@@ -131,7 +178,7 @@ is being tracked, so there is no cost when you are not using it.
 
 
 -------------------------------------------------------------------------------
-5. SNIPPING A CLIP
+6. SNIPPING A CLIP
 -------------------------------------------------------------------------------
 
   I          Set in-point at the playhead
@@ -153,13 +200,13 @@ scissors button. Status appears in the time readout: "Exporting...", then
 
 WHAT THE EXPORT DOES NOT INCLUDE
   Your annotations, tracking rings, and playback speed are NOT in the
-  exported file. Export re-encodes from the original video on disk. For
-  annotated output, capture the window in OBS. Screenshots (Snap button,
-  or #) DO include annotations.
+  exported file. Export re-encodes from the original video on disk.
+  Snapshots do not include annotations either. OBS window capture is the
+  only route to annotated output.
 
 
 -------------------------------------------------------------------------------
-6. PLAYLIST
+7. PLAYLIST
 -------------------------------------------------------------------------------
 
 Appears automatically once you have two or more files loaded.
@@ -179,17 +226,22 @@ drawings with you.
 
 
 -------------------------------------------------------------------------------
-7. SCREENSHOTS
+8. SCREENSHOTS
 -------------------------------------------------------------------------------
 
   #  or the Snap button
 
-Saves a PNG of the current frame including everything drawn on it. Goes to
-the screenshot folder set in Settings.
+Saves a PNG of the current video frame, at the video's native resolution, to
+the screenshot folder set in Settings. With a still on screen it saves that
+image instead.
+
+IMPORTANT - this does NOT include your annotations. It captures the clean
+frame as decoded, not what you see on screen. For an annotated still, capture
+the window in OBS, or take a normal Windows screenshot (Win+Shift+S).
 
 
 -------------------------------------------------------------------------------
-8. USING IT WITH OBS
+9. USING IT WITH OBS
 -------------------------------------------------------------------------------
 
 Designed for Window Capture or Display Capture. Both work.
@@ -203,13 +255,13 @@ Designed for Window Capture or Display Capture. Both work.
 
 
 -------------------------------------------------------------------------------
-9. SETTINGS
+10. SETTINGS
 -------------------------------------------------------------------------------
 
 The gear button. Two tabs:
 
   Files & Paths   Default screenshot folder and video folder.
-  Hotkeys         Every key in section 2 and 3 is rebindable. Click a row
+  Hotkeys         Every key in section 3 and 4 is rebindable. Click a row
                   and press the key you want. Esc, Ctrl+Z, Del, Ctrl+Q,
                   Space, Ctrl+O, F11, Q and W are fixed and shown greyed.
 
@@ -221,7 +273,7 @@ program folder is an unused leftover - ignore it.
 
 
 -------------------------------------------------------------------------------
-10. WHEN SOMETHING GOES WRONG
+11. WHEN SOMETHING GOES WRONG
 -------------------------------------------------------------------------------
 
 The window ignores my clicks
@@ -246,7 +298,7 @@ program and read it. Uncaught errors are written there in full.
 
 
 -------------------------------------------------------------------------------
-11. QUICK REFERENCE
+12. QUICK REFERENCE
 -------------------------------------------------------------------------------
 
 TRANSPORT                       ANNOTATION

@@ -36,7 +36,17 @@ if _bundled_plugins.is_dir():
 
 import vlc
 from PyQt6.QtCore import Qt, QEvent, QObject, QProcess, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QIcon, QImage, QKeySequence, QPainter, QPen, QPixmap, QShortcut
+from PyQt6.QtGui import (
+    QColor,
+    QIcon,
+    QImage,
+    QImageReader,
+    QKeySequence,
+    QPainter,
+    QPen,
+    QPixmap,
+    QShortcut,
+)
 from PyQt6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -73,8 +83,17 @@ ASSET_DIR = _asset_dir()
 LOGO_PATH = ASSET_DIR / "TEIFullWhiteWPurple.png"
 BG_PATH = ASSET_DIR / "tei 2022Background.png"
 
-SUPPORTED_EXTS = {".mp4", ".m4v", ".mov", ".mkv"}
-VIDEO_FILTER = "Video files (*.mp4 *.m4v *.mov *.mkv)"
+VIDEO_EXTS = {".mp4", ".m4v", ".mov", ".mkv"}
+
+# Image formats we'd like to handle, in preference order. The set actually
+# offered is intersected with what this Qt build can decode (see image_exts),
+# so a stripped-down imageformats plugin dir degrades to "unsupported file"
+# rather than a confusing failure at load time.
+IMAGE_EXT_CANDIDATES = (
+    ".png", ".jpg", ".jpeg", ".jfif", ".webp", ".bmp", ".gif", ".tif", ".tiff",
+)
+
+IMAGE_INFO_MS = 4000      # how long an image's dimensions sit in the readout
 
 SKIP_SHORT_MS = 1000
 SKIP_MED_MS = 10000
@@ -114,12 +133,59 @@ def fmt_ms(ms: int) -> str:
     return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
 
 
+_image_exts_cache: set[str] | None = None
+
+
+def image_exts() -> set[str]:
+    """Extensions from IMAGE_EXT_CANDIDATES that this Qt build can decode.
+
+    Resolved lazily and cached: QImageReader needs the imageformats plugins
+    loaded, which is only reliable once QApplication exists."""
+    global _image_exts_cache
+    if _image_exts_cache is None:
+        available = {
+            bytes(f).decode("ascii", "ignore").lower()
+            for f in QImageReader.supportedImageFormats()
+        }
+        _image_exts_cache = {
+            ext for ext in IMAGE_EXT_CANDIDATES if ext.lstrip(".") in available
+        }
+        logging.getLogger("image").info(
+            "decodable image types: %s",
+            " ".join(sorted(_image_exts_cache)) or "(none)",
+        )
+    return _image_exts_cache
+
+
+def is_video(path: str) -> bool:
+    return Path(path).suffix.lower() in VIDEO_EXTS
+
+
+def is_image(path: str) -> bool:
+    return Path(path).suffix.lower() in image_exts()
+
+
 def is_supported(path: str) -> bool:
-    return Path(path).suffix.lower() in SUPPORTED_EXTS
+    """Anything the player can display. Widened to cover stills, which is what
+    lets images through drops, playlists, m3u entries and the command line
+    without each of those needing its own check."""
+    return is_video(path) or is_image(path)
 
 
 def is_m3u(path: str) -> bool:
     return Path(path).suffix.lower() in (".m3u", ".m3u8")
+
+
+def open_filter() -> str:
+    """File-dialog filter, built from what's actually decodable."""
+    vid = " ".join(f"*{e}" for e in sorted(VIDEO_EXTS))
+    img = " ".join(f"*{e}" for e in sorted(image_exts()))
+    parts = [f"Video and images ({vid} {img})", f"Video ({vid})"]
+    if img:
+        parts.append(f"Images ({img})")
+    parts.append("Playlists (*.m3u *.m3u8)")
+    parts.append("All files (*)")
+    return ";;".join(parts)
 
 
 class Splash(QWidget):
@@ -158,9 +224,85 @@ class Splash(QWidget):
             )
 
 
+class ImageView(QWidget):
+    """Aspect-preserving still-image display, shown inside the video frame in
+    place of the libVLC output.
+
+    Living inside video_frame rather than on its own stacked page is
+    deliberate: the annotation canvas is a top-level overlay tracking that
+    frame's global geometry, so a still shown here inherits drawing, the
+    cursor-mode rules and the panel-toggle repositioning with no changes.
+    """
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._pix = QPixmap()
+        self._scaled = QPixmap()
+        self.setAutoFillBackground(False)
+
+    def set_image(self, pix: QPixmap) -> None:
+        self._pix = pix
+        self._scaled = QPixmap()   # invalidate cache
+        self.update()
+
+    def clear(self) -> None:
+        self._pix = QPixmap()
+        self._scaled = QPixmap()
+        self.update()
+
+    def has_image(self) -> bool:
+        return not self._pix.isNull()
+
+    def source_size(self) -> tuple[int, int]:
+        return (self._pix.width(), self._pix.height()) if self.has_image() else (0, 0)
+
+    def rendered_rect(self) -> tuple[int, int, int, int]:
+        """(x, y, w, h) of the letterboxed image within this widget — the
+        eyedropper needs it to map a click back to a source pixel."""
+        if not self.has_image():
+            return (0, 0, 0, 0)
+        s = self._ensure_scaled()
+        return (
+            (self.width() - s.width()) // 2,
+            (self.height() - s.height()) // 2,
+            s.width(),
+            s.height(),
+        )
+
+    def _ensure_scaled(self) -> QPixmap:
+        # Rescaling a large still on every paint is wasteful, so cache per size.
+        if self._scaled.isNull() or self._scaled.size() != self._fit_size():
+            self._scaled = self._pix.scaled(
+                self.size(),
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+        return self._scaled
+
+    def _fit_size(self):
+        return self._pix.scaled(
+            self.size(),
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.FastTransformation,
+        ).size()
+
+    def paintEvent(self, _ev) -> None:
+        p = QPainter(self)
+        p.fillRect(self.rect(), QColor("black"))
+        if not self.has_image():
+            return
+        s = self._ensure_scaled()
+        p.drawPixmap(
+            (self.width() - s.width()) // 2,
+            (self.height() - s.height()) // 2,
+            s,
+        )
+
+
 class VideoStage(QWidget):
-    """libVLC video frame. The annotation canvas is a separate top-level
-    overlay window managed by MainWindow — see AnnotationCanvas.
+    """libVLC video frame, with a still-image view stacked inside it. The
+    annotation canvas is a separate top-level overlay window managed by
+    MainWindow — see AnnotationCanvas.
     """
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -177,7 +319,21 @@ class VideoStage(QWidget):
             Qt.WidgetAttribute.WA_DontCreateNativeAncestors, True
         )
 
+        # Fills video_frame, hidden while video plays. libVLC renders straight
+        # to the frame's HWND, so this only ever paints when playback is
+        # stopped and there is nothing underneath to fight with.
+        frame_layout = QVBoxLayout(self.video_frame)
+        frame_layout.setContentsMargins(0, 0, 0, 0)
+        self.image_view = ImageView(self.video_frame)
+        frame_layout.addWidget(self.image_view)
+        self.image_view.hide()
+
         layout.addWidget(self.video_frame)
+
+    def show_image(self, visible: bool) -> None:
+        self.image_view.setVisible(visible)
+        if visible:
+            self.image_view.raise_()
 
 
 class ExportButton(QWidget):
@@ -639,6 +795,13 @@ class MainWindow(QMainWindow):
         self._auto_advance: bool = True
         self._per_file_annotations: dict[str, list] = {}
 
+        # Still-image state. Deliberately separate from _media_loaded: every
+        # transport action is already gated on that flag, so leaving it False
+        # for an image makes play/seek/speed/trim no-ops for free.
+        self._image_loaded: bool = False
+        self._current_image: QImage | None = None
+        self._image_info: str = ""
+
         self.splash = Splash()
         self.stage = VideoStage()
 
@@ -773,6 +936,9 @@ class MainWindow(QMainWindow):
         self.transport.time_label.setText(text)
 
     def _save_snapshot(self) -> None:
+        if self._image_loaded:
+            self._save_image_snapshot()
+            return
         if not self._media_loaded:
             return
         vw = self.player.video_get_width()
@@ -791,11 +957,56 @@ class MainWindow(QMainWindow):
         self._settings.save()
         self.player.video_take_snapshot(0, path, vw, vh)
 
+    def _save_image_snapshot(self) -> None:
+        """Snapshot while a still is shown. Writes the source image at native
+        resolution — matching the video path, which saves the frame as libVLC
+        decoded it and likewise does not include annotations."""
+        if self._current_image is None:
+            return
+        src = Path(self._current_path) if self._current_path else None
+        stem = src.stem if src else "snapshot"
+        default = str(Path(self._settings.screenshot_dir) / f"{stem}.png")
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Save image", default, "PNG image (*.png)"
+        )
+        if not path:
+            return
+        if not path.lower().endswith(".png"):
+            path += ".png"
+        self._settings.screenshot_dir = str(Path(path).parent)
+        self._settings.save()
+        if self._current_image.save(path, "PNG"):
+            self._flash_status("Saved", EXPORT_STATUS_MS)
+        else:
+            self._flash_status("Save failed", EXPORT_STATUS_MS)
+            logging.getLogger("image").error("failed to save snapshot %s", path)
+
+    def _sample_from_image(self, pt) -> None:
+        """Eyedropper over a still. The canvas overlays video_frame and the
+        ImageView fills that frame, so a canvas-local point is already an
+        ImageView point — only the letterbox offset needs undoing."""
+        img = self._current_image
+        if img is None:
+            return
+        x, y, w, h = self.stage.image_view.rendered_rect()
+        if w <= 0 or h <= 0:
+            return
+        px, py = pt.x(), pt.y()
+        if not (x <= px < x + w and y <= py < y + h):
+            return
+        sx = int((px - x) * img.width() / w)
+        sy = int((py - y) * img.height() / h)
+        if 0 <= sx < img.width() and 0 <= sy < img.height():
+            self.tool_panel.set_stroke_color(QColor(img.pixel(sx, sy)))
+
     def _on_sample(self, pt) -> None:
         """Sample tool clicked at canvas-local point — read pixel from current
         video frame via libVLC's snapshot, apply as stroke colour, revert tool.
         """
         try:
+            if self._image_loaded:
+                self._sample_from_image(pt)
+                return
             if not self._media_loaded:
                 return
             vw = self.player.video_get_width()
@@ -934,13 +1145,14 @@ class MainWindow(QMainWindow):
         self._stop_media_keep_playlist()
 
     def _stop_media_keep_playlist(self) -> None:
-        if not self._media_loaded:
+        if not self._media_loaded and not self._image_loaded:
             return
         self._save_current_annotations()
         self._stop_reverse()
         self._held_direction = 0
         self._pending_seek_ms = None
         self.player.stop()
+        self._unload_image()
         self._media_loaded = False
         self._current_path = None
         self._last_known_length = 0
@@ -1010,6 +1222,11 @@ class MainWindow(QMainWindow):
             self._flash_status("Export in progress…")
             return
         if not self._current_path:
+            return
+        if self._image_loaded:
+            # Trim can never be set on a still, so the message below would be
+            # actively misleading here.
+            self._flash_status("Can't export a still", EXPORT_STATUS_MS)
             return
         if self._trim_in_ms is None or self._trim_out_ms is None:
             self._flash_status("Set in (I) and out (O) first", EXPORT_STATUS_MS)
@@ -1143,16 +1360,17 @@ class MainWindow(QMainWindow):
 
     def _open_file(self) -> None:
         paths, _ = QFileDialog.getOpenFileNames(
-            self, "Open video(s)", self._settings.video_open_dir, VIDEO_FILTER
+            self, "Open video or image", self._settings.video_open_dir,
+            open_filter(),
         )
         if not paths:
             return
         self._settings.video_open_dir = str(Path(paths[0]).parent)
         self._settings.save()
-        self._add_to_playlist(paths)
-        # Play the first newly-added file
-        new_idx = self._playlist.index(paths[0])
-        self._load_playlist_index(new_idx)
+        # Routed through the drop handler so an .m3u picked here is expanded
+        # rather than added to the playlist as a literal entry.
+        if not self._handle_dropped_paths(paths):
+            self._flash_status("Nothing playable selected", EXPORT_STATUS_MS)
 
     def _add_to_playlist(self, paths: list[str]) -> None:
         added_any = False
@@ -1330,6 +1548,10 @@ class MainWindow(QMainWindow):
             pass
 
     def _load_file(self, path: str) -> None:
+        if is_image(path):
+            self._load_image(path)
+            return
+        self._unload_image()
         self._stop_reverse()
         media = self.vlc_instance.media_new(path)
         self.player.set_media(media)
@@ -1341,6 +1563,59 @@ class MainWindow(QMainWindow):
         self.transport.set_loaded(True)
         self.pages.setCurrentWidget(self.stage)
         self.setWindowTitle(f"TEIPlayer — {Path(path).name}")
+
+    # ── Still images ─────────────────────────────────────────────────────
+
+    def _load_image(self, path: str) -> None:
+        """Display a still. Playback is torn down first so libVLC isn't
+        drawing into the frame the ImageView is about to paint over."""
+        reader = QImageReader(path)
+        reader.setAutoTransform(True)   # honour EXIF orientation on JPEGs
+        img = reader.read()
+        if img.isNull():
+            self._flash_status("Can't read image", EXPORT_STATUS_MS)
+            logging.getLogger("image").error(
+                "failed to read %s: %s", path, reader.errorString()
+            )
+            return
+
+        self._stop_reverse()
+        self._held_direction = 0
+        self._pending_seek_ms = None
+        self.player.stop()
+        self._media_loaded = False
+        self._last_known_length = 0
+
+        self._image_loaded = True
+        self._current_image = img
+        self._current_path = path
+        self.stage.image_view.set_image(QPixmap.fromImage(img))
+        self.stage.show_image(True)
+
+        self._clear_trim()
+        self.transport.set_loaded(False)
+        self.transport.set_play_label(False)
+        self.transport.set_position(0.0)
+        self.pages.setCurrentWidget(self.stage)
+        self.setWindowTitle(f"TEIPlayer — {Path(path).name}")
+
+        self._image_info = (
+            f"{Path(path).suffix.lstrip('.').upper()} · "
+            f"{img.width()}×{img.height()}"
+        )
+        self._flash_status(self._image_info, IMAGE_INFO_MS)
+        logging.getLogger("image").info(
+            "shown %s (%dx%d)", Path(path).name, img.width(), img.height()
+        )
+
+    def _unload_image(self) -> None:
+        if not self._image_loaded and not self.stage.image_view.has_image():
+            return
+        self._image_loaded = False
+        self._current_image = None
+        self._image_info = ""
+        self.stage.show_image(False)
+        self.stage.image_view.clear()
 
     def dragEnterEvent(self, e) -> None:
         if e.mimeData().hasUrls():
@@ -1738,6 +2013,15 @@ class MainWindow(QMainWindow):
         super().closeEvent(e)
 
     def _tick(self) -> None:
+        if self._image_loaded:
+            # A still has no playback clock. Keep the readout on the image
+            # info once any transient status (volume, mute) has expired —
+            # without this the label would be left showing "Vol 60%" forever,
+            # since the normal set_times() path below never runs.
+            from PyQt6.QtCore import QDateTime
+            if QDateTime.currentMSecsSinceEpoch() >= self._status_hold_until:
+                self.transport.time_label.setText(self._image_info)
+            return
         if not self._media_loaded:
             return
 
