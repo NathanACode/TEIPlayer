@@ -181,7 +181,9 @@ class PlaylistPanel(QWidget):
         self.btn_auto.setCheckable(True)
         self.btn_auto.setChecked(True)
         self.btn_auto.setFixedSize(30, 24)
-        self.btn_auto.setToolTip("Auto-advance to next file")
+        self.btn_auto.setToolTip(
+            "Autoplay: start the next item when one ends"
+        )
         self.btn_auto.toggled.connect(self.auto_advance_changed)
         cl.addWidget(self.btn_auto)
 
@@ -261,6 +263,29 @@ class PlaylistPanel(QWidget):
 
     def paths(self) -> list[str]:
         return list(self._paths)
+
+    def selected_row(self) -> int:
+        """Row the user has highlighted, or -1 if none."""
+        return self._list.currentRow()
+
+    def select_row(self, row: int) -> None:
+        """Highlight a row without playing it."""
+        if 0 <= row < self._list.count():
+            self._list.setCurrentRow(row)
+
+    def move_selection(self, delta: int) -> None:
+        """Move the highlighted row. Called when the list has keyboard focus
+        and a window-level arrow shortcut has swallowed the key, so list
+        navigation keeps working rather than being silently eaten."""
+        count = self._list.count()
+        if count == 0:
+            return
+        row = self._list.currentRow()
+        if row < 0:
+            row = 0 if delta > 0 else count - 1
+        else:
+            row = max(0, min(count - 1, row + delta))
+        self._list.setCurrentRow(row)
 
     def list_has_focus(self) -> bool:
         return self._list.hasFocus()

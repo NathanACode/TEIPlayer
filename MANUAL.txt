@@ -211,15 +211,41 @@ WHAT THE EXPORT DOES NOT INCLUDE
 
 Appears automatically once you have two or more files loaded.
 
+  Up                       Previous item
+  Down                     Next item
+  Backspace                Remove the highlighted item
   Double-click             Play that file
   Drag                     Reorder
-  Auto-advance  (skip)     Roll on to the next file at the end. ON by
-                           default. Turn it off to stop at each clip.
+  Autoplay  (skip)         Start the next item when one ends. ON by default.
   Save  (disk)             Write the list out as .m3u
   Clear  (cross)           Empty the list
 
 The loop button lives on the transport bar, not here, and repeats the
 current file.
+
+MOVING THROUGH THE LIST
+  Up and Down jump straight to the previous or next item and start playing
+  it. They stop at each end rather than wrapping round, and say so in the
+  readout. If you have clicked into the list itself, Up and Down move the
+  highlight instead, so you can pick an entry without jumping to it.
+
+REMOVING ITEMS
+  Backspace removes the highlighted entry, or the one playing if nothing is
+  highlighted. The highlight then lands on whatever took its place, so you
+  can hold Backspace to clear several in a row. Removing the item that is
+  playing stops playback and returns to the splash screen; the rest of the
+  list stays put.
+
+AUTOPLAY OFF
+  With autoplay switched off, a clip PAUSES ON ITS CLOSING FRAME rather
+  than moving on. The picture stays on screen - it does not cut to black -
+  which matters when OBS is pointed at the window.
+
+  There is a hotkey for the toggle but it is deliberately unassigned by
+  default, so nothing of yours gets taken over. Give it a key in
+  Settings -> Hotkeys if you want one.
+
+  Loop takes priority: with loop on, the clip repeats regardless.
 
 Annotations are remembered per file, so switching away and back brings your
 drawings with you.
@@ -324,6 +350,11 @@ TRANSPORT                       ANNOTATION
   F11         window frame      SNIP
   Ctrl+O      open                I   in-point    Shift+E  export
   Ctrl+Q      quit                O   out-point   Shift+T  clear
-  wheel       volume            #     screenshot
+  wheel       volume
+                                SNAPSHOTS
+PLAYLIST                          #   clean frame
+  Up          previous item       P   with annotations
+  Down        next item
+  Backspace   remove item
 
 ===============================================================================

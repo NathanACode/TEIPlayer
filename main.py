@@ -96,6 +96,8 @@ IMAGE_EXT_CANDIDATES = (
 )
 
 IMAGE_INFO_MS = 4000      # how long an image's dimensions sit in the readout
+END_HOLD_ARM_MS = 450     # start watching for the end this far out
+END_HOLD_MARGIN_MS = 60   # pause this far before the reported end
 
 SKIP_SHORT_MS = 1000
 SKIP_MED_MS = 10000
@@ -803,6 +805,7 @@ class MainWindow(QMainWindow):
         # transport action is already gated on that flag, so leaving it False
         # for an image makes play/seek/speed/trim no-ops for free.
         self._image_loaded: bool = False
+        self._end_hold_armed: bool = False
         self._current_image: QImage | None = None
         self._image_info: str = ""
 
@@ -1121,6 +1124,10 @@ class MainWindow(QMainWindow):
         bind("speed_up",     lambda: self._step_speed(0.25))
         bind("screenshot",   self._save_snapshot)
         bind("screenshot_annotated", self._save_snapshot_annotated)
+        bind("playlist_prev",   lambda: self._playlist_step(-1))
+        bind("playlist_next",   lambda: self._playlist_step(1))
+        bind("playlist_remove", self._delete_playlist_item)
+        bind("autoplay_toggle", self._toggle_autoplay)
         bind("mute_toggle",  self._toggle_mute)
         bind("speed_one",    lambda: self.transport.speed_slider.setValue(
             int(SPEED_DEFAULT * 100)
@@ -1481,6 +1488,78 @@ class MainWindow(QMainWindow):
             # reflect the new column widths.
             QTimer.singleShot(0, self.canvas.follow_target)
 
+    # ── Playlist navigation ──────────────────────────────────────────────
+
+    def _delete_playlist_item(self) -> None:
+        """Backspace removes an entry. Prefers the row the user highlighted,
+        falling back to the one playing — the list seldom holds focus, since
+        transport widgets are NoFocus so hotkeys reach MainWindow."""
+        if not self._playlist:
+            return
+        row = self.playlist_panel.selected_row()
+        if row < 0:
+            row = self._playlist_idx
+        if not 0 <= row < len(self._playlist):
+            return
+        name = Path(self._playlist[row]).name
+        self._remove_playlist_index(row)
+        # Keep a row selected where the removed one was, so repeated presses
+        # keep clearing entries and it is visible which is next in line.
+        # Without this, removing the playing entry leaves nothing selected
+        # and nothing playing, and Backspace goes dead with items still left.
+        remaining = len(self._playlist)
+        if remaining:
+            self.playlist_panel.select_row(min(row, remaining - 1))
+        self._flash_status(f"Removed {name}", EXPORT_STATUS_MS)
+        logging.getLogger("playlist").info("removed row %d (%s)", row, name)
+
+    def _playlist_step(self, delta: int) -> None:
+        """Step to the previous/next entry. A window-level shortcut swallows
+        the key before the list widget sees it, so when the list has focus the
+        move is forwarded there instead and arrow navigation still works."""
+        if self.playlist_panel.isVisible() and self.playlist_panel.list_has_focus():
+            self.playlist_panel.move_selection(delta)
+            return
+        if not self._playlist:
+            return
+        idx = self._playlist_idx
+        if idx < 0:
+            self._load_playlist_index(0 if delta > 0 else len(self._playlist) - 1)
+            return
+        new_idx = idx + delta
+        if not 0 <= new_idx < len(self._playlist):
+            self._flash_status(
+                "Start of playlist" if new_idx < 0 else "End of playlist",
+                EXPORT_STATUS_MS,
+            )
+            return
+        self._load_playlist_index(new_idx)
+
+    def _hold_final_frame(self) -> None:
+        """Armed by _tick when autoplay is off: pause on the closing frame
+        instead of letting playback end and blank the surface."""
+        if self._auto_advance or self._loop or not self._media_loaded:
+            return
+        if not self.player.is_playing():
+            return
+        self.player.pause()
+        self.transport.set_play_label(False)
+        if self._playlist_idx >= 0:
+            self.playlist_panel.mark_completed(self._playlist_idx)
+        logging.getLogger("playlist").info(
+            "held final frame at %d/%d ms (autoplay off)",
+            self.player.get_time(), self._last_known_length,
+        )
+
+    def _toggle_autoplay(self) -> None:
+        # Drive the button so its checked state and the flag never diverge;
+        # toggled fires synchronously into _set_auto_advance.
+        self.playlist_panel.btn_auto.toggle()
+        self._flash_status(
+            "Autoplay on" if self._auto_advance else "Autoplay off",
+            EXPORT_STATUS_MS,
+        )
+
     def _save_current_annotations(self) -> None:
         if self._current_path is not None:
             self._per_file_annotations[self._current_path] = self.canvas.get_strokes()
@@ -1578,6 +1657,7 @@ class MainWindow(QMainWindow):
         self.player.set_media(media)
         self.player.play()
         self._media_loaded = True
+        self._end_hold_armed = False
         self._current_path = path
         # Trim points are clip-scoped — wipe on file switch.
         self._clear_trim()
@@ -2057,6 +2137,25 @@ class MainWindow(QMainWindow):
             self.player.set_time(self._pending_seek_ms)
             self.player.pause()
             self._pending_seek_ms = None
+
+        # With autoplay off, pause just before the end so the closing frame
+        # stays on screen — letting libVLC reach Ended tears the output surface
+        # down to black, which is no use in an OBS scene. _tick only runs every
+        # POLL_MS (200ms), far too coarse to land on the final frame, so once
+        # we are within range arm a one-shot timer for the exact moment.
+        if cur_len > 0:
+            t_now = self.player.get_time()
+            if t_now >= 0 and cur_len - t_now > END_HOLD_ARM_MS:
+                # Re-arms if the user seeks back out of range.
+                self._end_hold_armed = False
+            elif (t_now >= 0 and not self._end_hold_armed
+                    and not self._auto_advance and not self._loop
+                    and self.player.is_playing()):
+                self._end_hold_armed = True
+                QTimer.singleShot(
+                    max(0, cur_len - t_now - END_HOLD_MARGIN_MS),
+                    self._hold_final_frame,
+                )
 
         # Detect end of playback — State.Ended is terminal; stop() resets to
         # Stopped so that play() / controls work again on the next interaction.

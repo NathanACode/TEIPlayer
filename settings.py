@@ -57,6 +57,10 @@ DEFAULT_HOTKEYS: dict[str, str] = {
     "set_trim_out": "O",
     "export_clip":  "Shift+E",
     "clear_trim":   "Shift+T",
+    "playlist_prev":   "Up",
+    "playlist_next":   "Down",
+    "playlist_remove": "Backspace",
+    "autoplay_toggle": "",
 }
 
 HOTKEY_LABELS: dict[str, str] = {
@@ -87,6 +91,10 @@ HOTKEY_LABELS: dict[str, str] = {
     "set_trim_out": "Set clip out-point",
     "export_clip":  "Export trimmed clip",
     "clear_trim":   "Clear trim markers",
+    "playlist_prev":   "Playlist: previous item",
+    "playlist_next":   "Playlist: next item",
+    "playlist_remove": "Playlist: remove selected item",
+    "autoplay_toggle": "Autoplay on/off  (unassigned by default)",
 }
 
 # Fixed shortcuts shown read-only in the hotkeys tab.
@@ -534,8 +542,9 @@ class SettingsDialog(QDialog):
         s.video_open_dir = self._vid_edit.text().strip() or str(Path.home())
         s.frame_ms = self._frame_ms_spin.value()
         for key, row in self._hk_rows.items():
-            seq = row.sequence()
-            if seq:
-                s.hotkeys[key] = seq
+            # Empty is stored too, so clearing a row genuinely unassigns the
+            # action — otherwise something like autoplay could be bound but
+            # never unbound again. Each row's Reset restores its default.
+            s.hotkeys[key] = row.sequence()
         s.save()
         self.accept()
