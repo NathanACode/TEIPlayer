@@ -35,7 +35,9 @@ if _bundled_plugins.is_dir():
             pass
 
 import vlc
-from PyQt6.QtCore import Qt, QEvent, QObject, QProcess, QTimer, pyqtSignal
+from PyQt6.QtCore import (
+    Qt, QEvent, QObject, QProcess, QRect, QSize, QTimer, pyqtSignal,
+)
 from PyQt6.QtGui import (
     QColor,
     QIcon,
@@ -586,7 +588,9 @@ class TransportBar(QWidget):
 
         self.btn_snapshot = QPushButton("Snap")
         self.btn_snapshot.setObjectName("frameBtn")
-        self.btn_snapshot.setToolTip("Save snapshot of current frame")
+        self.btn_snapshot.setToolTip(
+            "Save snapshot of current frame  (Shift: include annotations)"
+        )
 
         self.btn_export = ExportButton("✂")
         self.btn_export.setObjectName("frameBtn")
@@ -868,7 +872,7 @@ class MainWindow(QMainWindow):
         t.seek_dragged.connect(self._on_seek_drag)
         t.speed_changed.connect(self._set_speed)
         t.frame_clicked.connect(self._toggle_frame)
-        t.snapshot_clicked.connect(self._save_snapshot)
+        t.snapshot_clicked.connect(self._on_snapshot_clicked)
         t.settings_clicked.connect(self._open_settings)
         t.stop_clicked.connect(self._stop_media)
         t.loop_toggled.connect(self._set_loop)
@@ -935,17 +939,95 @@ class MainWindow(QMainWindow):
         self._status_hold_until = QDateTime.currentMSecsSinceEpoch() + hold_ms
         self.transport.time_label.setText(text)
 
-    def _save_snapshot(self) -> None:
+    # ── Frame capture ────────────────────────────────────────────────────
+
+    def _current_frame_image(self) -> QImage | None:
+        """Native-resolution image of what is on screen: the decoded video
+        frame via libVLC, or the loaded still."""
         if self._image_loaded:
-            self._save_image_snapshot()
-            return
+            return self._current_image
         if not self._media_loaded:
-            return
+            return None
         vw = self.player.video_get_width()
         vh = self.player.video_get_height()
         if vw <= 0 or vh <= 0:
+            return None
+        fd, tmp_path = tempfile.mkstemp(suffix=".png")
+        os.close(fd)
+        try:
+            if self.player.video_take_snapshot(0, tmp_path, vw, vh) != 0:
+                return None
+            img = QImage(tmp_path)
+            return None if img.isNull() else img
+        finally:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+
+    def _picture_rect_on_canvas(self) -> tuple[int, int, int, int]:
+        """(x, y, w, h) of the picture within the canvas, excluding letterbox
+        bars. Shared by the eyedropper and annotated capture so the
+        aspect-fit arithmetic lives in exactly one place."""
+        if self._image_loaded:
+            return self.stage.image_view.rendered_rect()
+        vw = self.player.video_get_width()
+        vh = self.player.video_get_height()
+        cw, ch = self.canvas.width(), self.canvas.height()
+        if vw <= 0 or vh <= 0 or cw <= 0 or ch <= 0:
+            return (0, 0, 0, 0)
+        video_aspect = vw / vh
+        canvas_aspect = cw / ch
+        if video_aspect > canvas_aspect:
+            rw, rh = cw, int(cw / video_aspect)
+        else:
+            rh, rw = ch, int(ch * video_aspect)
+        return ((cw - rw) // 2, (ch - rh) // 2, rw, rh)
+
+    def _on_snapshot_clicked(self) -> None:
+        # Shift-click the Snap button for the annotated variant, mirroring the
+        # Shift+cursor-key and Shift+click idioms already used elsewhere.
+        mods = QApplication.keyboardModifiers()
+        self._write_snapshot(
+            bool(mods & Qt.KeyboardModifier.ShiftModifier)
+        )
+
+    def _save_snapshot(self) -> None:
+        self._write_snapshot(False)
+
+    def _save_snapshot_annotated(self) -> None:
+        self._write_snapshot(True)
+
+    def _write_snapshot(self, with_annotations: bool) -> None:
+        """Save the current frame or still as PNG at native resolution.
+
+        With annotations, the canvas is re-rendered at the output size rather
+        than scaled up from screen size — strokes are vector paths, so they
+        stay crisp — and transient editing UI is excluded. Marks drawn over
+        the letterbox bars fall outside the picture and are cropped away."""
+        img = self._current_frame_image()
+        if img is None:
             return
-        default = str(Path(self._settings.screenshot_dir) / "snapshot.png")
+
+        if with_annotations:
+            x, y, w, h = self._picture_rect_on_canvas()
+            if w <= 0 or h <= 0:
+                self._flash_status("Nothing to capture", EXPORT_STATUS_MS)
+                return
+            overlay = self.canvas.render_overlay(
+                QSize(img.width(), img.height()), QRect(x, y, w, h)
+            )
+            composed = img.copy()
+            p = QPainter(composed)
+            p.drawImage(0, 0, overlay)
+            p.end()
+            img = composed
+
+        stem = Path(self._current_path).stem if self._current_path else "snapshot"
+        suffix = "_annotated" if with_annotations else ""
+        default = str(
+            Path(self._settings.screenshot_dir) / f"{stem}{suffix}.png"
+        )
         path, _ = QFileDialog.getSaveFileName(
             self, "Save snapshot", default, "PNG image (*.png)"
         )
@@ -955,97 +1037,35 @@ class MainWindow(QMainWindow):
             path += ".png"
         self._settings.screenshot_dir = str(Path(path).parent)
         self._settings.save()
-        self.player.video_take_snapshot(0, path, vw, vh)
-
-    def _save_image_snapshot(self) -> None:
-        """Snapshot while a still is shown. Writes the source image at native
-        resolution — matching the video path, which saves the frame as libVLC
-        decoded it and likewise does not include annotations."""
-        if self._current_image is None:
-            return
-        src = Path(self._current_path) if self._current_path else None
-        stem = src.stem if src else "snapshot"
-        default = str(Path(self._settings.screenshot_dir) / f"{stem}.png")
-        path, _ = QFileDialog.getSaveFileName(
-            self, "Save image", default, "PNG image (*.png)"
-        )
-        if not path:
-            return
-        if not path.lower().endswith(".png"):
-            path += ".png"
-        self._settings.screenshot_dir = str(Path(path).parent)
-        self._settings.save()
-        if self._current_image.save(path, "PNG"):
-            self._flash_status("Saved", EXPORT_STATUS_MS)
+        if img.save(path, "PNG"):
+            self._flash_status(
+                "Snapshot saved" + (" (annotated)" if with_annotations else ""),
+                EXPORT_STATUS_MS,
+            )
+            logging.getLogger("snapshot").info(
+                "saved %s (annotated=%s)", path, with_annotations
+            )
         else:
-            self._flash_status("Save failed", EXPORT_STATUS_MS)
-            logging.getLogger("image").error("failed to save snapshot %s", path)
-
-    def _sample_from_image(self, pt) -> None:
-        """Eyedropper over a still. The canvas overlays video_frame and the
-        ImageView fills that frame, so a canvas-local point is already an
-        ImageView point — only the letterbox offset needs undoing."""
-        img = self._current_image
-        if img is None:
-            return
-        x, y, w, h = self.stage.image_view.rendered_rect()
-        if w <= 0 or h <= 0:
-            return
-        px, py = pt.x(), pt.y()
-        if not (x <= px < x + w and y <= py < y + h):
-            return
-        sx = int((px - x) * img.width() / w)
-        sy = int((py - y) * img.height() / h)
-        if 0 <= sx < img.width() and 0 <= sy < img.height():
-            self.tool_panel.set_stroke_color(QColor(img.pixel(sx, sy)))
+            self._flash_status("Snapshot failed", EXPORT_STATUS_MS)
+            logging.getLogger("snapshot").error("failed to save %s", path)
 
     def _on_sample(self, pt) -> None:
-        """Sample tool clicked at canvas-local point — read pixel from current
-        video frame via libVLC's snapshot, apply as stroke colour, revert tool.
-        """
+        """Sample tool clicked at a canvas-local point — read that pixel from
+        the current frame or still, apply as stroke colour, revert tool."""
         try:
-            if self._image_loaded:
-                self._sample_from_image(pt)
+            img = self._current_frame_image()
+            if img is None:
                 return
-            if not self._media_loaded:
+            x, y, w, h = self._picture_rect_on_canvas()
+            if w <= 0 or h <= 0:
                 return
-            vw = self.player.video_get_width()
-            vh = self.player.video_get_height()
-            cw, ch = self.canvas.width(), self.canvas.height()
-            if vw <= 0 or vh <= 0 or cw <= 0 or ch <= 0:
-                return
-            # Map canvas-local point to native video coords accounting for
-            # libVLC's letterbox / pillarbox aspect-preservation.
-            video_aspect = vw / vh
-            canvas_aspect = cw / ch
-            if video_aspect > canvas_aspect:
-                rendered_w, rendered_h = cw, int(cw / video_aspect)
-            else:
-                rendered_h, rendered_w = ch, int(ch * video_aspect)
-            off_x = (cw - rendered_w) // 2
-            off_y = (ch - rendered_h) // 2
             px, py = pt.x(), pt.y()
-            if not (
-                off_x <= px < off_x + rendered_w
-                and off_y <= py < off_y + rendered_h
-            ):
+            if not (x <= px < x + w and y <= py < y + h):
                 return
-            vx = int((px - off_x) * vw / rendered_w)
-            vy = int((py - off_y) * vh / rendered_h)
-            fd, tmp_path = tempfile.mkstemp(suffix=".png")
-            os.close(fd)
-            try:
-                if self.player.video_take_snapshot(0, tmp_path, vw, vh) != 0:
-                    return
-                img = QImage(tmp_path)
-                if img.isNull() or vx >= img.width() or vy >= img.height():
-                    return
-                self.tool_panel.set_stroke_color(QColor(img.pixel(vx, vy)))
-            finally:
-                try:
-                    os.unlink(tmp_path)
-                except OSError:
-                    pass
+            sx = int((px - x) * img.width() / w)
+            sy = int((py - y) * img.height() / h)
+            if 0 <= sx < img.width() and 0 <= sy < img.height():
+                self.tool_panel.set_stroke_color(QColor(img.pixel(sx, sy)))
         finally:
             self.tool_panel.select_tool(self._prev_tool or "cursor")
 
@@ -1100,6 +1120,7 @@ class MainWindow(QMainWindow):
         bind("speed_down",   lambda: self._step_speed(-0.25))
         bind("speed_up",     lambda: self._step_speed(0.25))
         bind("screenshot",   self._save_snapshot)
+        bind("screenshot_annotated", self._save_snapshot_annotated)
         bind("mute_toggle",  self._toggle_mute)
         bind("speed_one",    lambda: self.transport.speed_slider.setValue(
             int(SPEED_DEFAULT * 100)

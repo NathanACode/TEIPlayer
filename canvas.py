@@ -11,10 +11,10 @@ import time
 from pathlib import Path
 
 from PyQt6.QtCore import (
-    QObject, QPoint, QPointF, QRect, QRectF, Qt, QTimer, pyqtSignal,
+    QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, pyqtSignal,
 )
 from PyQt6.QtGui import (
-    QBrush, QColor, QCursor, QPainter, QPainterPath, QPen, QPolygon,
+    QBrush, QColor, QCursor, QImage, QPainter, QPainterPath, QPen, QPolygon,
 )
 from PyQt6.QtWidgets import QWidget
 
@@ -153,11 +153,11 @@ class Stroke:
             b += spacing
         painter.restore()
 
-    def draw(self, painter: QPainter) -> None:
+    def draw(self, painter: QPainter, show_selection: bool = True) -> None:
         if not self.points:
             return
         self._draw_fill(painter)
-        if self.selected:
+        if self.selected and show_selection:
             glow = QPen(QColor(160, 114, 203, 180), self.width + 5,
                        Qt.PenStyle.SolidLine,
                        Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
@@ -988,17 +988,52 @@ class AnnotationCanvas(QWidget):
         self.update()
 
     # ── Paint ─────────────────────────────────────────────────────────────
+    def render_overlay(self, out_size: QSize, src_rect: QRect) -> QImage:
+        """Annotation content on transparency, sized out_size, mapping the
+        canvas-coordinate src_rect onto the whole output.
+
+        src_rect is the area the picture actually occupies — excluding
+        letterbox bars — so marks drawn over the black surround fall outside
+        the saved image, as they should.
+
+        Transient editing UI is left out: the alpha hit-test background, the
+        selection glow, the pending-link marker and the cursor ring. Strokes
+        are vector paths, so the painter is scaled rather than the result,
+        which keeps edges crisp at native video resolution.
+        """
+        img = QImage(
+            max(1, out_size.width()), max(1, out_size.height()),
+            QImage.Format.Format_ARGB32_Premultiplied,
+        )
+        img.fill(Qt.GlobalColor.transparent)
+        if src_rect.width() <= 0 or src_rect.height() <= 0:
+            return img
+        painter = QPainter(img)
+        painter.scale(
+            out_size.width() / src_rect.width(),
+            out_size.height() / src_rect.height(),
+        )
+        painter.translate(-src_rect.x(), -src_rect.y())
+        self._paint_content(painter, for_export=True)
+        painter.end()
+        return img
+
     def paintEvent(self, _ev):
         painter = QPainter(self)
+        self._paint_content(painter, for_export=False)
+
+    def _paint_content(self, painter: QPainter, for_export: bool) -> None:
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        # Always paint a 1-alpha background so the layered window receives mouse
-        # events at every pixel (Windows alpha hit-testing).
-        painter.fillRect(self.rect(), QColor(0, 0, 0, 1))
+        if not for_export:
+            # Always paint a 1-alpha background so the layered window receives
+            # mouse events at every pixel (Windows alpha hit-testing). An
+            # export wants genuine transparency, so it skips this.
+            painter.fillRect(self.rect(), QColor(0, 0, 0, 1))
         painter.setOpacity(self.global_opacity)
         for stroke in self.strokes:
-            stroke.draw(painter)
+            stroke.draw(painter, show_selection=not for_export)
         if self.current_stroke:
-            self.current_stroke.draw(painter)
+            self.current_stroke.draw(painter, show_selection=not for_export)
 
         # Tracking links — drawn first so player rings overlay them
         if self._links:
@@ -1036,7 +1071,7 @@ class AnnotationCanvas(QWidget):
                                     Qt.PenCapStyle.RoundCap))
                 painter.drawArc(rect, 180 * 16, 180 * 16)
 
-            if self._link_pending in self._tracked_players:
+            if not for_export and self._link_pending in self._tracked_players:
                 tp = self._link_pending
                 x1, y1, x2, y2 = tp["display"]
                 bw = x2 - x1
@@ -1052,10 +1087,9 @@ class AnnotationCanvas(QWidget):
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 painter.drawEllipse(QPointF(cx, cy), rx, ry)
 
-        # Cursor highlight
-        if self.cursor_highlight and self._cursor_pos and self.rect().contains(
-            self._cursor_pos
-        ):
+        # Cursor highlight — on-screen aid only, never in an export.
+        if not for_export and self.cursor_highlight and self._cursor_pos \
+                and self.rect().contains(self._cursor_pos):
             painter.setOpacity(0.75)
             painter.setPen(QPen(self.color, 7.5, Qt.PenStyle.SolidLine))
             painter.setBrush(Qt.BrushStyle.NoBrush)

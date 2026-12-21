@@ -229,15 +229,26 @@ drawings with you.
 8. SCREENSHOTS
 -------------------------------------------------------------------------------
 
-  #  or the Snap button
+  #              Clean frame, no annotations
+  P              Frame with your annotations burned in
+  Snap button    Clean frame; hold Shift while clicking for annotated
 
-Saves a PNG of the current video frame, at the video's native resolution, to
-the screenshot folder set in Settings. With a still on screen it saves that
-image instead.
+Both save a PNG at the video's native resolution into the screenshot folder
+set in Settings. With a still on screen, that image is saved instead.
 
-IMPORTANT - this does NOT include your annotations. It captures the clean
-frame as decoded, not what you see on screen. For an annotated still, capture
-the window in OBS, or take a normal Windows screenshot (Win+Shift+S).
+ANNOTATED CAPTURE
+  Your drawings, arrows, shapes, tracking rings and link lines are rendered
+  into the saved file at full resolution - they are redrawn at output size
+  rather than scaled up from the screen, so edges stay sharp even on a 4K
+  frame.
+
+  Left out deliberately: the cursor highlight ring, the purple glow on a
+  selected shape, and the dashed marker on a pending link. Those are editing
+  aids, not annotation. Anything drawn out on the black letterbox bars is
+  outside the picture and gets cropped.
+
+  P is rebindable like any other key. It defaults to P rather than Shift+#
+  because on a UK layout Shift+# gives ~, which is not a usable shortcut.
 
 
 -------------------------------------------------------------------------------
